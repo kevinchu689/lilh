@@ -1,8 +1,8 @@
-# lilP Vision
+# Lilh Vision
 
 ## Product Summary
 
-`lilP` is an owner-only wellness operating system delivered through Telegram.
+`Lilh` is an owner-only wellness operating system delivered through Telegram.
 It should help the user make better day-of decisions about training, recovery, nutrition, and schedule while keeping sensitive data private by default.
 
 ## Target User

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT_DIR="${1:-/opt/lilP}"
+ROOT_DIR="${1:-/opt/Lilh}"
 BACKUP_DIR="${2:-${ROOT_DIR}/backups}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 TMP_DIR="$(mktemp -d)"

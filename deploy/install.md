@@ -12,7 +12,7 @@
 1. Provision Debian on a Mini PC, Raspberry Pi, or NAS VM.
 2. Enable LUKS and encrypted swap during OS setup.
 3. Create a dedicated `wellness` user with no shell password login.
-4. Copy the project to `/opt/lilP`.
+4. Copy the project to `/opt/Lilh`.
 5. Mount the encrypted photo store before starting the service.
 6. Install the systemd unit from `deploy/systemd/wellness.service`.
 7. Apply egress controls after confirming the allowlist addresses.

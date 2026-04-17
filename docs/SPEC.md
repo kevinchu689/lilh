@@ -2,7 +2,7 @@
 
 ## Purpose
 
-`lilP` is a private, owner-only Telegram bot for logging food, workouts, schedule blocks, body composition, and wearable summaries while keeping sensitive media local.
+`Lilh` is a private, owner-only Telegram bot for logging food, workouts, schedule blocks, body composition, and wearable summaries while keeping sensitive media local.
 
 ## Non-Negotiable Constraints
 

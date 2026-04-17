@@ -7,9 +7,9 @@ Wants=network-online.target
 Type=simple
 User=wellness
 Group=wellness
-WorkingDirectory=/opt/lilP
-EnvironmentFile=/etc/lilp/wellness.env
-ExecStart=/opt/lilP/.venv/bin/python -m wellness.main
+WorkingDirectory=/opt/Lilh
+EnvironmentFile=/etc/lilh/wellness.env
+ExecStart=/opt/Lilh/.venv/bin/python -m wellness.main
 Restart=on-failure
 RestartSec=5
 
@@ -23,8 +23,8 @@ ProtectKernelModules=true
 ProtectControlGroups=true
 LockPersonality=true
 MemoryDenyWriteExecute=true
-ReadWritePaths=/opt/lilP/data
-StateDirectory=lilp
+ReadWritePaths=/opt/Lilh/data
+StateDirectory=lilh
 SystemCallArchitectures=native
 
 [Install]

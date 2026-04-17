@@ -1,4 +1,4 @@
-# lilP Wellness Bot
+# Lilh Wellness Bot
 
 Owner-only wellness Telegram bot for private daily logging, local-first analysis, and tightly controlled outbound AI usage.
 
@@ -6,7 +6,7 @@ Owner-only wellness Telegram bot for private daily logging, local-first analysis
 
 This scaffold implements the Phase 0/1 foundation from the spec:
 
-- isolated `lilP/` project so the existing workspace remains untouched
+- isolated `Lilh/` project so the existing workspace remains untouched
 - security-first settings and secrets loading
 - SQLCipher-ready database connection and initial migration
 - owner-only access guard and audit log plumbing
@@ -20,7 +20,7 @@ Photo handling, OCR, Whoop import, and production Claude analysis are scaffolded
 ## Quick Start
 
 ```bash
-cd /Users/user/Documents/Playground/lilP
+cd /Users/user/Documents/Playground/Lilh
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements-mvp.txt
