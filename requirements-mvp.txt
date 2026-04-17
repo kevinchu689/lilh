@@ -1,0 +1,8 @@
+APScheduler>=3.10,<4.0
+loguru>=0.7,<1.0
+pydantic>=2.7,<3.0
+pydantic-settings>=2.3,<3.0
+python-telegram-bot[job-queue]>=21,<22
+
+pytest>=8.2
+pytest-asyncio>=0.23

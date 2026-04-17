@@ -1,0 +1,31 @@
+[Unit]
+Description=Owner-only Wellness Telegram Bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=wellness
+Group=wellness
+WorkingDirectory=/opt/lilP
+EnvironmentFile=/etc/lilp/wellness.env
+ExecStart=/opt/lilP/.venv/bin/python -m wellness.main
+Restart=on-failure
+RestartSec=5
+
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+ReadWritePaths=/opt/lilP/data
+StateDirectory=lilp
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

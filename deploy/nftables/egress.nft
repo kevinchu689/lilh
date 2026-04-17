@@ -1,0 +1,20 @@
+table inet wellness {
+  set allowed_v4 {
+    type ipv4_addr
+    flags interval
+  }
+
+  chain output {
+    type filter hook output priority 0;
+    policy drop;
+
+    ct state established,related accept
+    iif "lo" accept
+    ip daddr @allowed_v4 tcp dport { 53, 80, 443 } accept
+    meta skuid "wellness" reject with icmpx admin-prohibited
+  }
+}
+
+# Populate `allowed_v4` from the current Telegram and Anthropic egress IPs
+# during deployment. The firewall should be enabled only after DNS, package
+# installation, and certificate validation are already complete.

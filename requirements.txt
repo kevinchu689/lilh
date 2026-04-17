@@ -1,0 +1,6 @@
+# Generate the production lock file with:
+#   pip-compile --generate-hashes requirements.in
+#
+# This checked-in bootstrap file keeps local setup simple until hashes are
+# generated on the target machine.
+-r requirements.in
