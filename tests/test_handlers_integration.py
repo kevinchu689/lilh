@@ -10,14 +10,20 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from wellness.db.connection import initialize_database
-from wellness.handlers.check_in import handle_check_in_command
+from wellness.handlers.check_in import (
+    handle_check_in_command,
+    handle_check_in_menu_callback,
+    handle_check_in_menu_text,
+)
 from wellness.handlers.check_out import handle_check_out_command
 from wellness.handlers.food import handle_food_command
 from wellness.handlers.goal import handle_goal_command
 from wellness.handlers.note import handle_note_command
+from wellness.handlers.menu import handle_menu_callback, handle_menu_command
 from wellness.handlers.profile import handle_profile_command
 from wellness.handlers.schedule import handle_block_command, handle_schedule_command
 from wellness.handlers.today import handle_today_command
+from wellness.handlers.training_quality import handle_training_quality_command
 from wellness.handlers.whoop import handle_import_whoop_command, handle_whoop_document
 from wellness.handlers.workout import handle_lift_command
 from wellness.scheduler.jobs import (
@@ -32,10 +38,12 @@ class FakeMessage:
         self,
         chat_id: int,
         *,
+        text: str | None = None,
         document: object | None = None,
         caption: str | None = None,
     ) -> None:
         self.chat = SimpleNamespace(id=chat_id)
+        self.text = text
         self.document = document
         self.caption = caption
         self.replies: list[str] = []
@@ -44,18 +52,34 @@ class FakeMessage:
         self.replies.append(text)
 
 
+class FakeCallbackQuery:
+    def __init__(self, data: str) -> None:
+        self.data = data
+        self.edits: list[str] = []
+        self.answered = False
+
+    async def answer(self) -> None:
+        self.answered = True
+
+    async def edit_message_text(self, text: str, **_: object) -> None:
+        self.edits.append(text)
+
+
 class FakeUpdate:
     def __init__(
         self,
         chat_id: int,
         username: str = "owner",
         *,
+        text: str | None = None,
         document: object | None = None,
         caption: str | None = None,
+        callback_query: FakeCallbackQuery | None = None,
     ) -> None:
         self.effective_chat = SimpleNamespace(id=chat_id)
         self.effective_user = SimpleNamespace(username=username, full_name=username)
-        self.message = FakeMessage(chat_id, document=document, caption=caption)
+        self.message = None if callback_query is not None else FakeMessage(chat_id, text=text, document=document, caption=caption)
+        self.callback_query = callback_query
 
 
 class FakeTelegramFile:
@@ -397,6 +421,34 @@ async def test_note_handler_creates_and_lists_active_notes() -> None:
 
 
 @pytest.mark.asyncio
+async def test_menu_command_renders_root_menu() -> None:
+    connection = build_connection()
+    update = FakeUpdate(chat_id=123)
+    context = build_context(connection, args=[])
+
+    await handle_menu_command(update, context)
+
+    assert "Lilh 功能選單" in update.message.replies[0]
+    assert "最常用的主流程" in update.message.replies[0]
+    assert "/check_in" in update.message.replies[0]
+
+
+@pytest.mark.asyncio
+async def test_menu_callback_renders_section_and_close() -> None:
+    connection = build_connection()
+    context = build_context(connection, args=[])
+
+    section_query = FakeCallbackQuery("botmenu:section:logging")
+    await handle_menu_callback(FakeUpdate(chat_id=123, callback_query=section_query), context)
+    assert "Logging" in section_query.edits[-1]
+    assert "/training_quality" in section_query.edits[-1]
+
+    close_query = FakeCallbackQuery("botmenu:close")
+    await handle_menu_callback(FakeUpdate(chat_id=123, callback_query=close_query), context)
+    assert "已關閉功能選單" in close_query.edits[-1]
+
+
+@pytest.mark.asyncio
 async def test_check_in_handler_persists_and_lists_recent_checkins() -> None:
     connection = build_connection()
     update = FakeUpdate(chat_id=123)
@@ -429,7 +481,74 @@ async def test_check_in_handler_persists_and_lists_recent_checkins() -> None:
     await handle_check_in_command(list_update, list_context)
 
     assert "最近的 check-ins" in list_update.message.replies[0]
-    assert "wing_chun, f45" in list_update.message.replies[0]
+    assert "詠春, F45" in list_update.message.replies[0]
+
+
+@pytest.mark.asyncio
+async def test_check_in_handler_starts_menu_when_no_args() -> None:
+    connection = build_connection()
+    update = FakeUpdate(chat_id=123)
+    context = build_context(connection, args=[])
+
+    await handle_check_in_command(update, context)
+
+    assert "check-in 精靈" in update.message.replies[0]
+    assert "1/8 選今天還是補昨天" in update.message.replies[0]
+
+
+@pytest.mark.asyncio
+async def test_check_in_menu_flow_can_persist_checkin() -> None:
+    connection = build_connection()
+    context = build_context(connection, args=[])
+
+    start_update = FakeUpdate(chat_id=123)
+    await handle_check_in_command(start_update, context)
+
+    callback_sequence = [
+        "checkinmenu:set:target_date:today",
+        "checkinmenu:set:sleep_hours:7",
+        "checkinmenu:set:fatigue:4",
+        "checkinmenu:set:stress:6",
+        "checkinmenu:set:soreness_area:legs",
+        "checkinmenu:toggle:training_commitments:wing_chun",
+        "checkinmenu:next:training_commitments",
+        "checkinmenu:input:weight_kg",
+    ]
+    last_query: FakeCallbackQuery | None = None
+    for item in callback_sequence:
+        last_query = FakeCallbackQuery(item)
+        await handle_check_in_menu_callback(FakeUpdate(chat_id=123, callback_query=last_query), context)
+
+    assert last_query is not None
+    assert "請直接輸入今天體重" in last_query.edits[-1]
+
+    weight_update = FakeUpdate(chat_id=123, text="78.4")
+    await handle_check_in_menu_text(weight_update, context)
+    assert "8/8 要不要補一句說明" in weight_update.message.replies[-1]
+
+    note_query = FakeCallbackQuery("checkinmenu:input:note")
+    await handle_check_in_menu_callback(FakeUpdate(chat_id=123, callback_query=note_query), context)
+    assert "請直接輸入一句補充" in note_query.edits[-1]
+
+    note_update = FakeUpdate(chat_id=123, text="今天行程很滿")
+    await handle_check_in_menu_text(note_update, context)
+    assert "請確認這份今日狀態" in note_update.message.replies[-1]
+
+    confirm_query = FakeCallbackQuery("checkinmenu:confirm")
+    await handle_check_in_menu_callback(FakeUpdate(chat_id=123, callback_query=confirm_query), context)
+
+    checkin_path = context.application.bot_data["settings"].data_dir / "checkins"
+    files = list(checkin_path.glob("*.jsonl"))
+    assert files
+    content = files[0].read_text(encoding="utf-8")
+    assert '"weight_kg": 78.4' in content
+    assert '"sleep_hours": 7.0' in content
+    assert '"fatigue": 4' in content
+    assert '"stress": 6' in content
+    assert '"soreness_area": "legs"' in content
+    assert '"training_commitments": ["wing_chun"]' in content or '"training_commitments":["wing_chun"]' in content.replace(" ", "")
+    assert "今天行程很滿" in content
+    assert "已記錄 check-in" in confirm_query.edits[-1]
 
 
 @pytest.mark.asyncio
@@ -458,6 +577,46 @@ async def test_check_out_handler_persists_and_lists_recent_checkouts() -> None:
 
     assert "最近的 check-outs" in list_update.message.replies[0]
     assert "訓練=yes" in list_update.message.replies[0]
+
+
+@pytest.mark.asyncio
+async def test_training_quality_handler_persists_and_lists_recent_rows() -> None:
+    connection = build_connection()
+    update = FakeUpdate(chat_id=123)
+    context = build_context(
+        connection,
+        args=[
+            "session=wing_chun",
+            "quality=3",
+            "stimulus=medium",
+            "fatigue=high",
+            "focus=capability",
+            "今天輸出很多但肌肥大刺激有限",
+        ],
+    )
+
+    await handle_training_quality_command(update, context)
+
+    target_dir = context.application.bot_data["settings"].data_dir / "training_quality"
+    files = list(target_dir.glob("*.jsonl"))
+    assert files
+    content = files[0].read_text(encoding="utf-8")
+    assert '"session_type": "wing_chun"' in content
+    assert '"quality_score": 3' in content
+    assert '"stimulus": "medium"' in content
+    assert '"fatigue_cost": "high"' in content
+    assert "今天輸出很多但肌肥大刺激有限" in content
+    assert "已記錄訓練品質" in update.message.replies[0]
+
+    list_update = FakeUpdate(chat_id=123)
+    list_context = build_context(connection, args=["list"])
+    list_context.application.bot_data["settings"].data_dir = context.application.bot_data["settings"].data_dir
+
+    await handle_training_quality_command(list_update, list_context)
+
+    assert "最近的訓練品質紀錄" in list_update.message.replies[0]
+    assert "詠春" in list_update.message.replies[0]
+    assert "疲勞成本=高" in list_update.message.replies[0]
 
 
 @pytest.mark.asyncio
@@ -669,6 +828,66 @@ async def test_today_handler_switches_to_recovery_when_yesterday_fatigue() -> No
     assert "今日狀態：紅燈：適合恢復" in reply
     assert "今天以恢復或非常輕的維持量為主，不安排衝強度。" in reply
     assert "昨晚睡前準備沒有守住" in reply
+
+
+@pytest.mark.asyncio
+async def test_today_handler_downshifts_when_yesterday_training_quality_was_fatigue_heavy() -> None:
+    connection = build_connection()
+    update = FakeUpdate(chat_id=123)
+
+    profile_context = build_context(connection, args=["training_days_per_week=4", "height_cm=176", "weight_kg=78"])
+    await handle_profile_command(update, profile_context)
+
+    today_code = datetime.now(tz=ZoneInfo("Asia/Taipei")).strftime("%a").lower()[:3]
+    goal_context = build_context(
+        connection,
+        args=[
+            "type=fat_loss",
+            "protein_target_g=160",
+            "sleep_target_min=450",
+            "training_days_per_week=4",
+            f"preferred_training_days={today_code}",
+            "session_labels=upper_a",
+        ],
+    )
+    goal_context.application.bot_data["settings"].data_dir = profile_context.application.bot_data["settings"].data_dir
+    await handle_goal_command(update, goal_context)
+
+    quality_context = build_context(
+        connection,
+        args=[
+            "yesterday",
+            "session=wing_chun",
+            "quality=2",
+            "stimulus=low",
+            "fatigue=high",
+            "focus=capability",
+            "昨天輸出很多但收益有限",
+        ],
+    )
+    quality_context.application.bot_data["settings"].data_dir = profile_context.application.bot_data["settings"].data_dir
+    await handle_training_quality_command(update, quality_context)
+
+    user_id = connection.execute("SELECT id FROM users WHERE telegram_id = 123").fetchone()["id"]
+    today_iso = datetime.now(tz=ZoneInfo("Asia/Taipei")).date().isoformat()
+    connection.execute(
+        """
+        INSERT INTO whoop_daily (
+            user_id, date, recovery_score, hrv_ms, rhr_bpm, sleep_performance,
+            sleep_total_min, day_strain, kilojoules, imported_at, source_hash
+        ) VALUES (?, ?, 82, 66, 47, 91, 455, 11.0, 7800, 1, 'hash-training-quality')
+        """,
+        (user_id, today_iso),
+    )
+    connection.commit()
+
+    today_context = build_context(connection, args=[])
+    today_context.application.bot_data["settings"].data_dir = profile_context.application.bot_data["settings"].data_dir
+    await handle_today_command(update, today_context)
+
+    reply = update.message.replies[-1]
+    assert "昨天訓練品質：已記錄（詠春，品質=2/5，刺激=低，疲勞成本=高）" in reply
+    assert "昨天那堂課疲勞成本偏高、收益有限" in reply
 
 
 @pytest.mark.asyncio

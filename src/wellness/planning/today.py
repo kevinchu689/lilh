@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 from wellness.state.store import (
     latest_checkin_for_date,
     latest_checkout_for_date,
+    latest_training_quality_for_date,
     list_active_notes,
     load_goal,
     load_profile,
@@ -46,6 +47,7 @@ class TodayPlan:
     active_notes: list[dict[str, Any]]
     today_checkin_summary: str
     yesterday_checkout_summary: str
+    yesterday_training_quality_summary: str
     checkin_remediation: str | None
     checkout_remediation: str | None
 
@@ -62,6 +64,7 @@ def build_today_plan(connection: Any, settings: Any, *, user_id: int) -> TodayPl
     notes = list_active_notes(settings, limit=5)
     today_checkin = latest_checkin_for_date(settings, today)
     yesterday_checkout = latest_checkout_for_date(settings, today - timedelta(days=1))
+    yesterday_training_quality = latest_training_quality_for_date(settings, today - timedelta(days=1))
     latest_whoop = _latest_whoop_row(connection, user_id)
     workouts_completed = _workouts_this_week(connection, user_id, zone, now)
 
@@ -119,6 +122,7 @@ def build_today_plan(connection: Any, settings: Any, *, user_id: int) -> TodayPl
     yesterday_nutrition_status = _checkout_field(yesterday_checkout, "nutrition_status")
     yesterday_sleep_status = _checkout_field(yesterday_checkout, "sleep_status")
     yesterday_blocker = _checkout_field(yesterday_checkout, "blocker")
+    yesterday_training_quality_signal = _training_quality_signal(yesterday_training_quality)
     recovery_level = _recovery_level(recovery_score, whoop_freshness_days)
 
     traffic_light, traffic_light_reason = _traffic_light(
@@ -146,6 +150,8 @@ def build_today_plan(connection: Any, settings: Any, *, user_id: int) -> TodayPl
         yesterday_training_status=yesterday_training_status,
         yesterday_sleep_status=yesterday_sleep_status,
         yesterday_blocker=yesterday_blocker,
+        yesterday_training_quality=yesterday_training_quality,
+        yesterday_training_quality_signal=yesterday_training_quality_signal,
         training_target_days=training_target_days,
         workouts_completed=workouts_completed,
         sleep_total_min=sleep_total_min,
@@ -185,12 +191,16 @@ def build_today_plan(connection: Any, settings: Any, *, user_id: int) -> TodayPl
         sleep_target_min=sleep_target_min,
         yesterday_training_status=yesterday_training_status,
         yesterday_blocker=yesterday_blocker,
+        yesterday_training_quality_signal=yesterday_training_quality_signal,
         training_target_days=training_target_days,
         workouts_completed=workouts_completed,
     )
     today_checkin_summary, checkin_remediation = _checkin_status(today_checkin=today_checkin)
     yesterday_checkout_summary, checkout_remediation = _checkout_status(
         yesterday_checkout=yesterday_checkout,
+    )
+    yesterday_training_quality_summary = _training_quality_status(
+        yesterday_training_quality=yesterday_training_quality,
     )
 
     return TodayPlan(
@@ -223,6 +233,7 @@ def build_today_plan(connection: Any, settings: Any, *, user_id: int) -> TodayPl
         active_notes=notes,
         today_checkin_summary=today_checkin_summary,
         yesterday_checkout_summary=yesterday_checkout_summary,
+        yesterday_training_quality_summary=yesterday_training_quality_summary,
         checkin_remediation=checkin_remediation,
         checkout_remediation=checkout_remediation,
     )
@@ -260,6 +271,7 @@ def render_today_plan(plan: TodayPlan) -> str:
             f"最新 Whoop：{whoop_text}",
             f"今日 check-in：{plan.today_checkin_summary}",
             f"昨晚 check-out：{plan.yesterday_checkout_summary}",
+            f"昨天訓練品質：{plan.yesterday_training_quality_summary}",
             f"今日訓練排程：{session_text}",
             f"本週訓練目標：{training_target_text}",
             f"本週已完成訓練：{plan.workouts_completed_this_week} 次",
@@ -307,6 +319,7 @@ def render_today_plan_markdown(plan: TodayPlan) -> str:
             f"Whoop Freshness Days: {plan.whoop_freshness_days if plan.whoop_freshness_days is not None else '-'}",
             f"Today Check-in: {plan.today_checkin_summary}",
             f"Yesterday Checkout: {plan.yesterday_checkout_summary}",
+            f"Yesterday Training Quality: {plan.yesterday_training_quality_summary}",
             f"Planned Training Day: {plan.planned_training_day}",
             f"Planned Session: {plan.planned_session_label or '-'}",
             f"Weekly Training Target: {plan.training_target_days if plan.training_target_days is not None else '-'}",
@@ -485,6 +498,8 @@ def _training_decision(
     yesterday_training_status: str | None,
     yesterday_sleep_status: str | None,
     yesterday_blocker: str | None,
+    yesterday_training_quality: dict[str, Any] | None,
+    yesterday_training_quality_signal: str | None,
     training_target_days: int | None,
     workouts_completed: int,
     sleep_total_min: int | None,
@@ -515,6 +530,18 @@ def _training_decision(
         return (
             commitment_text + _session_prefix(planned_training_day, planned_session_label) + "今天把訓練縮成 20-30 分鐘的最小版本，先完成再說。",
             "昨晚 check-out 顯示主要阻礙是工作，中斷風險高時先追求可完成性。",
+            status_summary,
+        )
+    if yesterday_training_quality_signal == "fatigue_heavy":
+        return (
+            commitment_text + _session_prefix(planned_training_day, planned_session_label) + "昨天那堂課疲勞成本偏高、收益有限，今天只做恢復或最小版本。",
+            _training_quality_reason(yesterday_training_quality),
+            status_summary,
+        )
+    if yesterday_training_quality_signal == "poor":
+        return (
+            commitment_text + _session_prefix(planned_training_day, planned_session_label) + "昨天訓練品質偏低，今天只抓主要刺激，不追總量。",
+            _training_quality_reason(yesterday_training_quality),
             status_summary,
         )
     if yesterday_training_status == "no":
@@ -636,6 +663,7 @@ def _top_tasks(
     sleep_target_min: int | None,
     yesterday_training_status: str | None,
     yesterday_blocker: str | None,
+    yesterday_training_quality_signal: str | None,
     training_target_days: int | None,
     workouts_completed: int,
 ) -> list[str]:
@@ -646,6 +674,10 @@ def _top_tasks(
         training_task = "今天先做恢復版行程，例如步行、伸展或非常輕的維持量。"
     elif yesterday_blocker == "work":
         training_task = _task_prefix(planned_training_day, planned_session_label) + "先完成 20-30 分鐘的最小版本訓練，避免今天再被工作切碎。"
+    elif yesterday_training_quality_signal == "fatigue_heavy":
+        training_task = _task_prefix(planned_training_day, planned_session_label) + "昨天那堂課疲勞成本偏高，今天只做恢復或最小版本。"
+    elif yesterday_training_quality_signal == "poor":
+        training_task = _task_prefix(planned_training_day, planned_session_label) + "昨天訓練品質偏低，今天先把主要刺激做扎實，不補總量。"
     elif yesterday_training_status == "no":
         training_task = _task_prefix(planned_training_day, planned_session_label) + "今天把訓練節奏補回來，但只做最小版本，不補課。"
     elif yesterday_training_status == "partial":
@@ -869,6 +901,16 @@ def _checkout_status(*, yesterday_checkout: dict[str, Any] | None) -> tuple[str,
     return summary, None
 
 
+def _training_quality_status(*, yesterday_training_quality: dict[str, Any] | None) -> str:
+    if yesterday_training_quality is None:
+        return "未記錄"
+    session = _training_quality_session_label(yesterday_training_quality.get("session_type"))
+    quality = yesterday_training_quality.get("quality_score") or "-"
+    stimulus = _training_quality_level_label(yesterday_training_quality.get("stimulus"))
+    fatigue_cost = _training_quality_level_label(yesterday_training_quality.get("fatigue_cost"))
+    return f"已記錄（{session}，品質={quality}/5，刺激={stimulus}，疲勞成本={fatigue_cost}）"
+
+
 def _checkout_field(checkout: dict[str, Any] | None, field_name: str) -> str | None:
     if checkout is None:
         return None
@@ -876,6 +918,59 @@ def _checkout_field(checkout: dict[str, Any] | None, field_name: str) -> str | N
     if isinstance(value, str):
         return value
     return None
+
+
+def _training_quality_signal(entry: dict[str, Any] | None) -> str | None:
+    if entry is None:
+        return None
+    score = entry.get("quality_score")
+    stimulus = entry.get("stimulus")
+    fatigue_cost = entry.get("fatigue_cost")
+    if not isinstance(score, int):
+        return None
+    if fatigue_cost == "high" and (score <= 3 or stimulus != "high"):
+        return "fatigue_heavy"
+    if score <= 2:
+        return "poor"
+    if score >= 4 and stimulus in {"medium", "high"} and fatigue_cost != "high":
+        return "effective"
+    return "neutral"
+
+
+def _training_quality_reason(entry: dict[str, Any] | None) -> str:
+    if entry is None:
+        return "昨天的訓練品質沒有明確記錄，今天先保守判讀。"
+    session = _training_quality_session_label(entry.get("session_type"))
+    quality = entry.get("quality_score") or "-"
+    stimulus = _training_quality_level_label(entry.get("stimulus"))
+    fatigue_cost = _training_quality_level_label(entry.get("fatigue_cost"))
+    return f"昨天的 {session} 品質 {quality}/5，刺激={stimulus}，疲勞成本={fatigue_cost}，今天避免用加量補償。"
+
+
+def _training_quality_session_label(value: Any) -> str:
+    labels = {
+        "lift": "重訓 / 無氧",
+        "cardio": "有氧",
+        "f45": "F45",
+        "wing_chun": "詠春",
+        "competition": "比賽 / 球類",
+        "recovery": "恢復 / mobility",
+        "other": "其他",
+    }
+    if isinstance(value, str):
+        return labels.get(value, value)
+    return "-"
+
+
+def _training_quality_level_label(value: Any) -> str:
+    labels = {
+        "low": "低",
+        "medium": "中",
+        "high": "高",
+    }
+    if isinstance(value, str):
+        return labels.get(value, value)
+    return "-"
 
 
 def _planned_session_label(training_structure: dict[str, Any], weekday_code: str) -> str | None:

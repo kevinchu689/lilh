@@ -97,6 +97,7 @@ def ensure_state_layout(settings: Any) -> None:
         data_dir / "notes",
         data_dir / "checkins",
         data_dir / "checkouts",
+        data_dir / "training_quality",
         data_dir / "reminders",
         data_dir / "plans" / "daily",
         data_dir / "reviews" / "weekly",
@@ -279,6 +280,57 @@ def list_recent_checkouts(settings: Any, *, limit: int = 5) -> list[dict[str, An
     return results
 
 
+def append_training_quality(
+    settings: Any,
+    *,
+    target_date: date,
+    session_type: str,
+    quality_score: int,
+    stimulus: str,
+    fatigue_cost: str,
+    focus: str | None,
+    note: str | None,
+    source: str = "telegram",
+) -> dict[str, Any]:
+    ensure_state_layout(settings)
+    now = local_now(settings)
+    payload = {
+        "is_template": False,
+        "id": f"training-quality-{now.strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6]}",
+        "date": target_date.isoformat(),
+        "logged_at": now.isoformat(),
+        "source": source,
+        "session_type": session_type,
+        "quality_score": quality_score,
+        "stimulus": stimulus,
+        "fatigue_cost": fatigue_cost,
+        "focus": focus,
+        "note": note,
+    }
+    target = training_quality_month_path(settings, target_date)
+    with target.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    return payload
+
+
+def latest_training_quality_for_date(settings: Any, target_date: date) -> dict[str, Any] | None:
+    ensure_state_layout(settings)
+    for payload in _iter_training_quality_entries(settings):
+        if payload.get("date") == target_date.isoformat():
+            return payload
+    return None
+
+
+def list_recent_training_qualities(settings: Any, *, limit: int = 5) -> list[dict[str, Any]]:
+    ensure_state_layout(settings)
+    results: list[dict[str, Any]] = []
+    for payload in _iter_training_quality_entries(settings):
+        results.append(payload)
+        if len(results) >= limit:
+            return results
+    return results
+
+
 def append_sent_reminder(
     settings: Any,
     *,
@@ -379,6 +431,16 @@ def reminders_month_path(settings: Any, current: date | datetime | None = None) 
     return Path(settings.data_dir) / "reminders" / f"{token.strftime('%Y-%m')}.jsonl"
 
 
+def training_quality_month_path(settings: Any, current: date | datetime | None = None) -> Path:
+    if current is None:
+        token = local_now(settings)
+    elif isinstance(current, datetime):
+        token = current
+    else:
+        token = datetime.combine(current, datetime.min.time(), tzinfo=ZoneInfo(settings.timezone))
+    return Path(settings.data_dir) / "training_quality" / f"{token.strftime('%Y-%m')}.jsonl"
+
+
 def local_now(settings: Any) -> datetime:
     return datetime.now(tz=ZoneInfo(settings.timezone))
 
@@ -441,6 +503,20 @@ def _iter_reminder_entries(settings: Any) -> list[dict[str, Any]]:
     reminder_dir = Path(settings.data_dir) / "reminders"
     entries: list[dict[str, Any]] = []
     for path in sorted(reminder_dir.glob("*.jsonl"), reverse=True):
+        for line in reversed(path.read_text(encoding="utf-8").splitlines()):
+            if not line.strip():
+                continue
+            payload = json.loads(line)
+            if payload.get("is_template"):
+                continue
+            entries.append(payload)
+    return entries
+
+
+def _iter_training_quality_entries(settings: Any) -> list[dict[str, Any]]:
+    target_dir = Path(settings.data_dir) / "training_quality"
+    entries: list[dict[str, Any]] = []
+    for path in sorted(target_dir.glob("*.jsonl"), reverse=True):
         for line in reversed(path.read_text(encoding="utf-8").splitlines()):
             if not line.strip():
                 continue
